@@ -1,0 +1,137 @@
+#pragma once
+#include <algorithm>
+#include <cmath>
+#include <functional>
+#include <queue>
+#include <random>
+#include <utility>
+#include <vector>
+
+// HNSW: the same graph as NSWIndex, plus sparse upper layers for long jumps.
+class HNSWIndex {
+public:
+    using Vec = std::vector<float>;
+    using Item = std::pair<float, int>;  // {distance, id}
+
+    int add(Vec v) {
+        normalize(v);
+        int id = data_.size();
+        int level = randomLevel();
+        data_.push_back(std::move(v));
+        links_.emplace_back(level + 1);  // one link list per layer
+        const Vec& q = data_[id];
+
+        if (id == 0) {
+            top_ = level;
+            entry_ = 0;
+            return id;
+        }
+
+        int cur = descend(q, level);
+        for (int l = std::min(level, top_); l >= 0; l--) {
+            auto near = searchLayer(q, cur, kEf, l);
+            for (int i = 0; i < (int)near.size() && i < kLinks; i++) {
+                int other = near[i].second;
+                links_[id][l].push_back(other);
+                links_[other][l].push_back(id);
+                trim(other, l);
+            }
+            cur = near[0].second;  // start the next layer from here
+        }
+        if (level > top_) {
+            top_ = level;
+            entry_ = id;
+        }
+        return id;
+    }
+
+    std::vector<Item> search(Vec q, int k, int ef) const {
+        if (data_.empty()) return {};
+        normalize(q);
+        auto found = searchLayer(q, descend(q, 0), std::max(ef, k), 0);
+        if ((int)found.size() > k) found.resize(k);
+        return found;
+    }
+
+private:
+    static constexpr int kLinks = 8;
+    static constexpr int kEf = 64;
+
+    static void normalize(Vec& v) {
+        float len = 0;
+        for (float x : v) len += x * x;
+        len = std::sqrt(len);
+        for (float& x : v) x /= len;
+    }
+
+    static float distance(const Vec& a, const Vec& b) {
+        float dot = 0;
+        for (std::size_t i = 0; i < a.size(); i++) dot += a[i] * b[i];
+        return 1 - dot;
+    }
+
+    // most points stay on layer 0; each higher layer has about 1/8 as many
+    int randomLevel() {
+        std::uniform_real_distribution<double> u(0.0, 1.0);
+        return static_cast<int>(-std::log(1.0 - u(rng_)) / std::log(kLinks));
+    }
+
+    // greedy search from the top, stopping just above the target layer
+    int descend(const Vec& q, int target) const {
+        int cur = entry_;
+        for (int l = top_; l > target; l--) cur = searchLayer(q, cur, 1, l)[0].second;
+        return cur;
+    }
+
+    void trim(int id, int l) {
+        auto& list = links_[id][l];
+        int maxLinks = (l == 0) ? 2 * kLinks : kLinks;
+        if ((int)list.size() <= maxLinks) return;
+        std::sort(list.begin(), list.end(), [&](int a, int b) {
+            return distance(data_[id], data_[a]) < distance(data_[id], data_[b]);
+        });
+        list.resize(maxLinks);
+    }
+
+    std::vector<Item> searchLayer(const Vec& q, int from, int ef, int l) const {
+        std::priority_queue<Item, std::vector<Item>, std::greater<Item>> toExplore;
+        std::priority_queue<Item> best;
+        std::vector<bool> visited(data_.size(), false);
+
+        Item start = {distance(q, data_[from]), from};
+        toExplore.push(start);
+        best.push(start);
+        visited[from] = true;
+
+        while (!toExplore.empty()) {
+            auto [dist, cur] = toExplore.top();
+            toExplore.pop();
+            if ((int)best.size() == ef && dist > best.top().first) break;
+
+            for (int next : links_[cur][l]) {
+                if (visited[next]) continue;
+                visited[next] = true;
+                float d = distance(q, data_[next]);
+                if ((int)best.size() < ef || d < best.top().first) {
+                    toExplore.push({d, next});
+                    best.push({d, next});
+                    if ((int)best.size() > ef) best.pop();
+                }
+            }
+        }
+
+        std::vector<Item> result;
+        while (!best.empty()) {
+            result.push_back(best.top());
+            best.pop();
+        }
+        std::reverse(result.begin(), result.end());
+        return result;
+    }
+
+    std::vector<Vec> data_;
+    std::vector<std::vector<std::vector<int>>> links_;  // [id][layer]
+    std::mt19937 rng_{7};
+    int top_ = 0;
+    int entry_ = 0;
+};
