@@ -4,6 +4,7 @@
 #include <functional>
 #include <queue>
 #include <random>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -17,6 +18,8 @@ public:
     explicit HNSWIndex(bool diverse = true) : diverse_(diverse) {}
 
     int add(Vec v) {
+        if (!data_.empty() && v.size() != data_[0].size())
+            throw std::invalid_argument("wrong dimension");
         normalize(v);
         int id = data_.size();
         int level = randomLevel();
@@ -49,6 +52,7 @@ public:
 
     std::vector<Item> search(Vec q, int k, int ef) const {
         if (data_.empty()) return {};
+        if (q.size() != data_[0].size()) throw std::invalid_argument("wrong dimension");
         normalize(q);
         auto found = searchLayer(q, descend(q, 0), std::max(ef, k), 0);
         if ((int)found.size() > k) found.resize(k);
@@ -63,6 +67,7 @@ private:
         float len = 0;
         for (float x : v) len += x * x;
         len = std::sqrt(len);
+        if (len == 0) throw std::invalid_argument("zero vector");
         for (float& x : v) x /= len;
     }
 
