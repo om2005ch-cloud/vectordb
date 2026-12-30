@@ -4,7 +4,6 @@
 #include <vector>
 #include "flat_index.hpp"
 #include "hnsw_index.hpp"
-#include "nsw_index.hpp"
 
 int main() {
     const int n = 20000, dim = 32, queries = 1000, k = 10;
@@ -17,13 +16,13 @@ int main() {
     };
 
     FlatIndex flat(dim);
-    NSWIndex one;
-    HNSWIndex many;
+    HNSWIndex closest(false);
+    HNSWIndex diverse(true);
     for (int i = 0; i < n; i++) {
         auto v = randomVec();
         flat.add(i, v);
-        one.add(v);
-        many.add(v);
+        closest.add(v);
+        diverse.add(v);
     }
 
     std::vector<std::vector<float>> qs;
@@ -50,7 +49,7 @@ int main() {
     };
 
     for (int ef : {10, 50, 200}) {
-        report("1 layer ", one, ef);
-        report("layered ", many, ef);
+        report("closest ", closest, ef);
+        report("diverse ", diverse, ef);
     }
 }

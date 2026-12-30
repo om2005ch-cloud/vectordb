@@ -13,6 +13,9 @@ public:
     using Vec = std::vector<float>;
     using Item = std::pair<float, int>;  // {distance, id}
 
+    // diverse = pick neighbours in different directions
+    explicit HNSWIndex(bool diverse = true) : diverse_(diverse) {}
+
     int add(Vec v) {
         normalize(v);
         int id = data_.size();
@@ -30,8 +33,7 @@ public:
         int cur = descend(q, level);
         for (int l = std::min(level, top_); l >= 0; l--) {
             auto near = searchLayer(q, cur, kEf, l);
-            for (int i = 0; i < (int)near.size() && i < kLinks; i++) {
-                int other = near[i].second;
+            for (int other : choose(near, kLinks)) {
                 links_[id][l].push_back(other);
                 links_[other][l].push_back(id);
                 trim(other, l);
@@ -83,14 +85,34 @@ private:
         return cur;
     }
 
+    // near must be sorted, closest first
+    std::vector<int> choose(const std::vector<Item>& near, int limit) const {
+        std::vector<int> picked;
+        for (const auto& [d, c] : near) {
+            if ((int)picked.size() == limit) break;
+            bool keep = true;
+            if (diverse_) {
+                // skip c if it is closer to a picked point than to us
+                for (int p : picked) {
+                    if (distance(data_[c], data_[p]) < d) {
+                        keep = false;
+                        break;
+                    }
+                }
+            }
+            if (keep) picked.push_back(c);
+        }
+        return picked;
+    }
+
     void trim(int id, int l) {
         auto& list = links_[id][l];
         int maxLinks = (l == 0) ? 2 * kLinks : kLinks;
         if ((int)list.size() <= maxLinks) return;
-        std::sort(list.begin(), list.end(), [&](int a, int b) {
-            return distance(data_[id], data_[a]) < distance(data_[id], data_[b]);
-        });
-        list.resize(maxLinks);
+        std::vector<Item> near;
+        for (int other : list) near.push_back({distance(data_[id], data_[other]), other});
+        std::sort(near.begin(), near.end());
+        list = choose(near, maxLinks);
     }
 
     std::vector<Item> searchLayer(const Vec& q, int from, int ef, int l) const {
@@ -134,4 +156,5 @@ private:
     std::mt19937 rng_{7};
     int top_ = 0;
     int entry_ = 0;
+    bool diverse_;
 };
