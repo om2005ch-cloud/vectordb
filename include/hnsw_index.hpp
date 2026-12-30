@@ -51,6 +51,10 @@ public:
         return id;
     }
 
+    bool contains(int id) const {
+        return id >= 0 && id < (int)data_.size() && !deleted_[id];
+    }
+
     // marks a point as deleted: it stays in the graph but is never returned
     bool remove(int id) {
         if (id < 0 || id >= (int)data_.size() || deleted_[id]) return false;
