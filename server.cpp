@@ -1,21 +1,32 @@
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <unistd.h>
 
 #include <cstdio>
 #include <iostream>
+#include <mutex>
+#include <shared_mutex>
 #include <sstream>
 #include <string>
 #include <vector>
 
+#include "thread_pool.hpp"
 #include "vector_db.hpp"
 
 // turns one line of text into a database action
-std::string handle(VectorDB& db, const std::string& line) {
+std::string handle(VectorDB& db, std::shared_mutex& dbLock, const std::string& line) {
     std::istringstream in(line);
     std::string command;
     in >> command;
+
+    // many searches may run together, but a change must be alone
+    std::shared_lock reading(dbLock, std::defer_lock);
+    std::unique_lock writing(dbLock, std::defer_lock);
+    if (command == "SEARCH") reading.lock();
+    else writing.lock();
+
     if (command == "DELETE") {
         int id;
         if (in >> id && db.remove(id)) return "OK\n";
@@ -53,21 +64,30 @@ int main() {
     }
     std::cout << "listening on port 8080\n";
 
+    std::shared_mutex dbLock;
+    ThreadPool pool(4);
+
     while (true) {
         int client = accept(server, nullptr, nullptr);  // pick up a call
         if (client < 0) continue;
 
-        std::string line;
-        char c;
-        while (line.size() < 1000 && recv(client, &c, 1, 0) == 1 && c != '\n') line += c;
+        // give up on a caller who stays silent for 10 seconds
+        timeval wait{10, 0};
+        setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &wait, sizeof wait);
 
-        std::string reply;
-        try {
-            reply = handle(db, line);
-        } catch (const std::exception& e) {
-            reply = std::string("ERROR ") + e.what() + "\n";
-        }
-        send(client, reply.data(), reply.size(), MSG_NOSIGNAL);
-        close(client);  // hang up
+        pool.submit([client, &db, &dbLock] {
+            std::string line;
+            char c;
+            while (line.size() < 1000 && recv(client, &c, 1, 0) == 1 && c != '\n') line += c;
+
+            std::string reply;
+            try {
+                reply = handle(db, dbLock, line);
+            } catch (const std::exception& e) {
+                reply = std::string("ERROR ") + e.what() + "\n";
+            }
+            send(client, reply.data(), reply.size(), MSG_NOSIGNAL);
+            close(client);  // hang up
+        });
     }
 }
