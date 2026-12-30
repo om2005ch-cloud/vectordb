@@ -55,3 +55,17 @@ TEST(HNSW, RecallStaysHigh) {
     }
     EXPECT_GE(correct, 450);  // at least 90% of 500
 }
+
+TEST(HNSW, RemovedPointsAreNotReturned) {
+    HNSWIndex index;
+    index.add({1, 0});
+    index.add({1, 1});
+    index.add({0, 1});
+    EXPECT_TRUE(index.remove(0));
+    EXPECT_FALSE(index.remove(0));
+    EXPECT_FALSE(index.remove(99));
+    auto r = index.search({1, 0}, 2, 1);
+    ASSERT_EQ(r.size(), 2u);
+    EXPECT_EQ(r[0].second, 1);
+    EXPECT_EQ(r[1].second, 2);
+}

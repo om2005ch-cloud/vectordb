@@ -25,7 +25,7 @@ A higher ef finds more true neighbours but takes longer.
 Upper layers added less than 1 point of recall at this size.
 
 ## Not done yet
-- Deleting from the HNSW index
+- Freeing memory of deleted points
 - Saving to disk
 - Server API
 - Comparison with FAISS

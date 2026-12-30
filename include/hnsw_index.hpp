@@ -24,6 +24,7 @@ public:
         int id = data_.size();
         int level = randomLevel();
         data_.push_back(std::move(v));
+        deleted_.push_back(false);
         links_.emplace_back(level + 1);  // one link list per layer
         const Vec& q = data_[id];
 
@@ -50,11 +51,18 @@ public:
         return id;
     }
 
+    // marks a point as deleted: it stays in the graph but is never returned
+    bool remove(int id) {
+        if (id < 0 || id >= (int)data_.size() || deleted_[id]) return false;
+        deleted_[id] = true;
+        return true;
+    }
+
     std::vector<Item> search(Vec q, int k, int ef) const {
-        if (data_.empty()) return {};
+        if (data_.empty() || k <= 0) return {};
         if (q.size() != data_[0].size()) throw std::invalid_argument("wrong dimension");
         normalize(q);
-        auto found = searchLayer(q, descend(q, 0), std::max(ef, k), 0);
+        auto found = searchLayer(q, descend(q, 0), std::max(ef, k), 0, true);
         if ((int)found.size() > k) found.resize(k);
         return found;
     }
@@ -120,14 +128,15 @@ private:
         list = choose(near, maxLinks);
     }
 
-    std::vector<Item> searchLayer(const Vec& q, int from, int ef, int l) const {
+    std::vector<Item> searchLayer(const Vec& q, int from, int ef, int l,
+                                  bool hideDeleted = false) const {
         std::priority_queue<Item, std::vector<Item>, std::greater<Item>> toExplore;
         std::priority_queue<Item> best;
         std::vector<bool> visited(data_.size(), false);
 
         Item start = {distance(q, data_[from]), from};
         toExplore.push(start);
-        best.push(start);
+        if (!hideDeleted || !deleted_[from]) best.push(start);
         visited[from] = true;
 
         while (!toExplore.empty()) {
@@ -141,7 +150,8 @@ private:
                 float d = distance(q, data_[next]);
                 if ((int)best.size() < ef || d < best.top().first) {
                     toExplore.push({d, next});
-                    best.push({d, next});
+                    // deleted points are still paths to other points
+                    if (!hideDeleted || !deleted_[next]) best.push({d, next});
                     if ((int)best.size() > ef) best.pop();
                 }
             }
@@ -162,4 +172,5 @@ private:
     int top_ = 0;
     int entry_ = 0;
     bool diverse_;
+    std::vector<bool> deleted_;
 };
