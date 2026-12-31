@@ -40,8 +40,17 @@ In another terminal:
 | 50  | 72 us          | 68.7%  |
 | 200 | 279 us         | 94.9%  |
 
+## Comparison with FAISS
+Same data as above, M = 8, construction ef = 64, one thread.
+
+| ef  | Mine             | FAISS            |
+|-----|------------------|------------------|
+| 10  | 36.6%, 30 us     | 36.6%, 24 us     |
+| 50  | 77.7%, 95 us     | 76.9%, 62 us     |
+| 200 | 98.1%, 323 us    | 97.8%, 261 us    |
+
 ## Limitations
 - Vectors are held in memory
 - No snapshots or replication yet
 - Local connections only, with no authentication
-- Not yet compared with FAISS or Qdrant
+- Slower than FAISS at search

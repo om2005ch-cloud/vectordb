@@ -37,7 +37,7 @@ public:
         int cur = descend(q, level);
         for (int l = std::min(level, top_); l >= 0; l--) {
             auto near = searchLayer(q, cur, kEf, l);
-            for (int other : choose(near, kLinks)) {
+             for (int other : choose(near, l == 0 ? 2 * kLinks : kLinks)) {
                 links_[id][l].push_back(other);
                 links_[other][l].push_back(id);
                 trim(other, l);
