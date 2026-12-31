@@ -1,3 +1,6 @@
 build/
 data.wal
 words.wal
+*.snap
+*.snap.tmp
+bench.wal

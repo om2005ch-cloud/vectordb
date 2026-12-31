@@ -66,6 +66,7 @@ int main() {
     VectorDB db("words.wal", 384);  // all-minilm gives 384 numbers
     KeywordIndex words;             // rebuilt from the saved text
     for (int id = 0; id < db.size(); id++) words.add(db.text(id));
+     db.checkpoint();
 
     int server = socket(AF_INET, SOCK_STREAM, 0);
     int yes = 1;

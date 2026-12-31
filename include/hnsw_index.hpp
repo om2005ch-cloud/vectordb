@@ -7,6 +7,8 @@
 #include <stdexcept>
 #include <utility>
 #include <vector>
+#include <cstdint>
+#include <cstdio>
 
 // HNSW: the same graph as NSWIndex, plus sparse upper layers for long jumps.
 class HNSWIndex {
@@ -50,7 +52,59 @@ public:
         }
         return id;
     }
+        // writes the whole index to a file; false if a write fails
+    bool save(std::FILE* f) const {
+        bool ok = true;
+        auto put = [&](const void* p, std::size_t bytes) {
+            ok = ok && std::fwrite(p, 1, bytes, f) == bytes;
+        };
+        auto putNumber = [&](std::int32_t x) { put(&x, sizeof x); };
 
+        std::int32_t dim = data_.empty() ? 0 : data_[0].size();
+        putNumber(data_.size());
+        putNumber(dim);
+        putNumber(top_);
+        putNumber(entry_);
+        for (std::size_t id = 0; id < data_.size(); id++) {
+            put(data_[id].data(), dim * sizeof(float));
+            putNumber(deleted_[id]);
+            putNumber(links_[id].size());  // number of layers
+            for (const auto& list : links_[id]) {
+                putNumber(list.size());
+                put(list.data(), list.size() * sizeof(int));
+            }
+        }
+        return ok;
+    }
+
+    // reads what save wrote, into an empty index; false if the file is broken
+    bool load(std::FILE* f) {
+        auto get = [&](void* p, std::size_t bytes) { return std::fread(p, 1, bytes, f) == bytes; };
+        std::int32_t n, dim, top, entry;
+        if (!get(&n, 4) || !get(&dim, 4) || !get(&top, 4) || !get(&entry, 4)) return false;
+        if (n < 0 || dim < 0 || dim > 100000) return false;
+
+        for (int id = 0; id < n; id++) {
+            Vec v(dim);
+            std::int32_t deleted, layers;
+            if (!get(v.data(), dim * sizeof(float)) || !get(&deleted, 4) || !get(&layers, 4) ||
+                layers < 1 || layers > 64)
+                return false;
+            data_.push_back(std::move(v));
+            deleted_.push_back(deleted != 0);
+            links_.emplace_back(layers);
+            for (auto& list : links_.back()) {
+                std::int32_t size;
+                if (!get(&size, 4) || size < 0 || size > 1000) return false;
+                list.resize(size);
+                if (!get(list.data(), size * sizeof(int))) return false;
+            }
+        }
+        top_ = top;
+        entry_ = entry;
+        return true;
+    }
+    int count() const { return data_.size(); } 
     bool contains(int id) const {
         return id >= 0 && id < (int)data_.size() && !deleted_[id];
     }

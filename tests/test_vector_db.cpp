@@ -58,3 +58,18 @@ TEST(VectorDB, TextSurvivesRestart) {
     VectorDB db(path, 2);  // and opens again
     EXPECT_EQ(db.text(0), "Swiggy food order");
 }
+TEST(VectorDB, RestartsFromSnapshotAndNewerLog) {
+    auto path = freshLog("snap");
+    {
+        VectorDB db(path, 2);
+        db.add({1, 0}, "first");
+        db.checkpoint();
+        db.add({0, 1}, "second");  // only in the log
+        db.remove(0);
+    }
+    VectorDB db(path, 2);
+    ASSERT_EQ(db.size(), 2);
+    EXPECT_EQ(db.text(1), "second");
+    EXPECT_FALSE(db.contains(0));
+    EXPECT_TRUE(db.contains(1));
+}

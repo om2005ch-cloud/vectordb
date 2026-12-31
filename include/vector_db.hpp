@@ -1,8 +1,9 @@
 #pragma once
 #include <unistd.h>
-#include <cstring>
+
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <stdexcept>
 #include <string>
@@ -15,6 +16,7 @@
 class VectorDB {
 public:
     VectorDB(const std::string& path, std::uint32_t dim) : dim_(dim) {
+        path_ = path;
         replay(path);
         file_ = std::fopen(path.c_str(), "ab");  // append only
         if (!file_) throw std::runtime_error("cannot open log");
@@ -28,7 +30,7 @@ public:
     VectorDB(const VectorDB&) = delete;
     VectorDB& operator=(const VectorDB&) = delete;
 
-        int add(const std::vector<float>& v, const std::string& text = "") {
+    int add(const std::vector<float>& v, const std::string& text = "") {
         // check before logging, so a bad record never reaches the file
         float len = 0;
         for (float x : v) len += x * x;
@@ -50,9 +52,30 @@ public:
 
     // the sentence saved with this id
     const std::string& text(int id) const { return texts_.at(id); }
-        int size() const { return texts_.size(); }  // includes deleted ids
+    int size() const { return texts_.size(); }  // includes deleted ids
     bool contains(int id) const { return index_.contains(id); }
-    
+
+    // saves the index and texts, so a restart can skip rebuilding them
+    void checkpoint() {
+        std::string tmp = path_ + ".snap.tmp";
+        std::FILE* f = std::fopen(tmp.c_str(), "wb");
+        if (!f) throw std::runtime_error("cannot create snapshot");
+
+        // how much of the log this snapshot already includes
+        std::uint64_t covered = std::filesystem::file_size(path_);
+        bool ok = std::fwrite(&covered, sizeof covered, 1, f) == 1 && index_.save(f);
+        for (const auto& t : texts_) {
+            std::uint32_t size = t.size();
+            ok = ok && std::fwrite(&size, sizeof size, 1, f) == 1 &&
+                 std::fwrite(t.data(), 1, size, f) == size;
+        }
+        ok = ok && std::fflush(f) == 0 && fsync(fileno(f)) == 0;
+        ok = (std::fclose(f) == 0) && ok;
+        if (!ok) throw std::runtime_error("snapshot write failed");
+        // swap in the new file in one step, so it is never half-written
+        std::filesystem::rename(tmp, path_ + ".snap");
+    }
+
     bool remove(int id) {
         if (!index_.contains(id)) return false;
         std::int32_t stored = id;
@@ -63,8 +86,6 @@ public:
     std::vector<HNSWIndex::Item> search(const std::vector<float>& q, int k, int ef = 50) const {
         return index_.search(q, k, ef);
     }
-
-
 
 private:
     void write(char op, const void* data, std::size_t bytes) {
@@ -77,10 +98,33 @@ private:
             throw std::runtime_error("log write failed");
     }
 
+    // returns how many log bytes are already covered
+    std::uint64_t loadSnapshot(const std::string& file, std::uint64_t start) {
+        std::FILE* f = std::fopen(file.c_str(), "rb");
+        if (!f) return start;  // no snapshot: replay the whole log
+
+        std::uint64_t covered = 0;
+        bool ok = std::fread(&covered, sizeof covered, 1, f) == 1 && index_.load(f);
+        for (int id = 0; ok && id < index_.count(); id++) {
+            std::uint32_t size = 0;
+            ok = std::fread(&size, sizeof size, 1, f) == 1 && size <= kMaxText;
+            if (!ok) break;
+            std::string text(size, '\0');
+            ok = std::fread(text.data(), 1, size, f) == size;
+            texts_.push_back(text);
+        }
+        std::fclose(f);
+        if (!ok) throw std::runtime_error("broken snapshot: delete the .snap file");
+        return covered;
+    }
+
     // rebuild the index by repeating every logged change
     void replay(const std::string& path) {
         std::FILE* f = std::fopen(path.c_str(), "rb");
-        if (!f) return;  // first run: no log yet
+        if (!f) {
+            std::filesystem::remove(path + ".snap");  // no log, so an old snapshot is stale
+            return;
+        }
 
         std::uintmax_t good = 0;  // bytes of complete records
         std::uint32_t storedDim = 0;
@@ -89,10 +133,11 @@ private:
                 std::fclose(f);
                 throw std::runtime_error("log has a different dimension");
             }
-            good = sizeof storedDim;
+            good = loadSnapshot(path + ".snap", sizeof storedDim);
+            std::fseek(f, good, SEEK_SET);  // skip what the snapshot has
             std::vector<float> v(dim_);
             for (int op; (op = std::fgetc(f)) != EOF;) {
-                               std::int32_t id;
+                std::int32_t id;
                 std::uint32_t size;
                 std::string text;
                 if (op == 'T' && std::fread(v.data(), sizeof(float), dim_, f) == dim_ &&
@@ -116,9 +161,11 @@ private:
         std::fclose(f);
         std::filesystem::resize_file(path, good);  // cut off the broken tail
     }
-        static constexpr std::uint32_t kMaxText = 10000;
-    std::vector<std::string> texts_;  // texts_[id]
+
+    std::string path_;
+    static constexpr std::uint32_t kMaxText = 10000;
     std::uint32_t dim_;
+    std::vector<std::string> texts_;  // texts_[id]
     HNSWIndex index_;
     std::FILE* file_ = nullptr;
 };

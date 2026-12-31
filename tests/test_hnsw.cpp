@@ -69,3 +69,20 @@ TEST(HNSW, RemovedPointsAreNotReturned) {
     EXPECT_EQ(r[0].second, 1);
     EXPECT_EQ(r[1].second, 2);
 }
+TEST(HNSW, SaveAndLoadGiveSameResults) {
+    std::mt19937 rng(1);
+    std::normal_distribution<float> dist;
+    HNSWIndex original;
+    for (int i = 0; i < 500; i++) original.add({dist(rng), dist(rng), dist(rng)});
+    original.remove(3);
+
+    std::FILE* f = std::tmpfile();  // a temporary file
+    ASSERT_TRUE(original.save(f));
+    std::rewind(f);                 // go back to the start
+    HNSWIndex copy;
+    ASSERT_TRUE(copy.load(f));
+    std::fclose(f);
+
+    EXPECT_FALSE(copy.contains(3));
+    EXPECT_EQ(copy.search({1, 0, 0}, 10, 50), original.search({1, 0, 0}, 10, 50));
+}
