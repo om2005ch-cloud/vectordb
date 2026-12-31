@@ -1,18 +1,37 @@
 # vectordb
 
-A small vector search engine in C++20, built to learn how vector databases work.
+A small vector database in C++20 that searches text by words and meaning.
+Built to learn how databases work.
 
 ## Features
-- Exact search using cosine similarity (FlatIndex)
-- Approximate search with a basic HNSW index (HNSWIndex)
-- GoogleTest tests
+- Exact search (FlatIndex) and approximate search (HNSW)
+- Hybrid search: BM25 keywords combined with embeddings
+- Write-ahead log, so data survives restarts
+- TCP server with a thread pool
+- Embeddings from all-minilm through Ollama
+
+## How it works
+    client -> server -> Ollama (text to 384 numbers)
+                     -> VectorDB (write-ahead log + HNSW)
+                     -> KeywordIndex (BM25)
 
 ## Build and test
     cmake -S . -B build
     cmake --build build
     ctest --test-dir build
 
-## Results
+## Run the server
+Start Ollama, then:
+
+    g++ -std=c++20 -pthread -Iinclude server.cpp -o server
+    ./server
+
+In another terminal:
+
+    echo "ADD Swiggy food order" | nc -N 127.0.0.1 8080
+    echo "SEARCH meal" | nc -N 127.0.0.1 8080
+
+## HNSW results
 20,000 random vectors, 32 dimensions, 1,000 queries, top 10.
 
 | ef  | Time per query | Recall |
@@ -21,11 +40,8 @@ A small vector search engine in C++20, built to learn how vector databases work.
 | 50  | 72 us          | 68.7%  |
 | 200 | 279 us         | 94.9%  |
 
-A higher ef finds more true neighbours but takes longer.
-Upper layers added less than 1 point of recall at this size.
-
-## Not done yet
-- Freeing memory of deleted points
-- Saving to disk
-- Server API
-- Comparison with FAISS
+## Limitations
+- Vectors are held in memory
+- No snapshots or replication yet
+- Local connections only, with no authentication
+- Not yet compared with FAISS or Qdrant
