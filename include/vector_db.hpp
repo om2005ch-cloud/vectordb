@@ -1,6 +1,6 @@
 #pragma once
 #include <unistd.h>
-
+#include <cstring>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
@@ -28,15 +28,31 @@ public:
     VectorDB(const VectorDB&) = delete;
     VectorDB& operator=(const VectorDB&) = delete;
 
-    int add(const std::vector<float>& v) {
+        int add(const std::vector<float>& v, const std::string& text = "") {
         // check before logging, so a bad record never reaches the file
         float len = 0;
         for (float x : v) len += x * x;
-        if (v.size() != dim_ || len == 0) throw std::invalid_argument("bad vector");
-        write('A', v.data(), dim_ * sizeof(float));
+        if (v.size() != dim_ || len == 0 || text.size() > kMaxText)
+            throw std::invalid_argument("bad record");
+
+        // record: the numbers, then the text length, then the text
+        std::vector<char> data(dim_ * sizeof(float));
+        std::memcpy(data.data(), v.data(), data.size());
+        std::uint32_t size = text.size();
+        const char* p = reinterpret_cast<const char*>(&size);
+        data.insert(data.end(), p, p + sizeof size);
+        data.insert(data.end(), text.begin(), text.end());
+        write('T', data.data(), data.size());
+
+        texts_.push_back(text);
         return index_.add(v);
     }
 
+    // the sentence saved with this id
+    const std::string& text(int id) const { return texts_.at(id); }
+        int size() const { return texts_.size(); }  // includes deleted ids
+    bool contains(int id) const { return index_.contains(id); }
+    
     bool remove(int id) {
         if (!index_.contains(id)) return false;
         std::int32_t stored = id;
@@ -47,6 +63,8 @@ public:
     std::vector<HNSWIndex::Item> search(const std::vector<float>& q, int k, int ef = 50) const {
         return index_.search(q, k, ef);
     }
+
+
 
 private:
     void write(char op, const void* data, std::size_t bytes) {
@@ -74,9 +92,18 @@ private:
             good = sizeof storedDim;
             std::vector<float> v(dim_);
             for (int op; (op = std::fgetc(f)) != EOF;) {
-                std::int32_t id;
-                if (op == 'A' && std::fread(v.data(), sizeof(float), dim_, f) == dim_) {
+                               std::int32_t id;
+                std::uint32_t size;
+                std::string text;
+                if (op == 'T' && std::fread(v.data(), sizeof(float), dim_, f) == dim_ &&
+                    std::fread(&size, sizeof size, 1, f) == 1 && size <= kMaxText &&
+                    (text.resize(size), std::fread(text.data(), 1, size, f) == size)) {
                     index_.add(v);
+                    texts_.push_back(text);
+                    good += 1 + dim_ * sizeof(float) + sizeof size + size;
+                } else if (op == 'A' && std::fread(v.data(), sizeof(float), dim_, f) == dim_) {
+                    index_.add(v);  // old record without text
+                    texts_.push_back("");
                     good += 1 + dim_ * sizeof(float);
                 } else if (op == 'R' && std::fread(&id, sizeof id, 1, f) == 1) {
                     index_.remove(id);
@@ -89,7 +116,8 @@ private:
         std::fclose(f);
         std::filesystem::resize_file(path, good);  // cut off the broken tail
     }
-
+        static constexpr std::uint32_t kMaxText = 10000;
+    std::vector<std::string> texts_;  // texts_[id]
     std::uint32_t dim_;
     HNSWIndex index_;
     std::FILE* file_ = nullptr;

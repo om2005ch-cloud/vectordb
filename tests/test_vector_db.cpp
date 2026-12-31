@@ -49,3 +49,12 @@ TEST(VectorDB, RejectsWrongDimension) {
     { VectorDB db(path, 2); }
     EXPECT_THROW(VectorDB(path, 3), std::runtime_error);
 }
+TEST(VectorDB, TextSurvivesRestart) {
+    auto path = freshLog("text");
+    {
+        VectorDB db(path, 2);
+        db.add({1, 0}, "Swiggy food order");
+    }  // database closes here
+    VectorDB db(path, 2);  // and opens again
+    EXPECT_EQ(db.text(0), "Swiggy food order");
+}
